@@ -1,64 +1,92 @@
-import requests
+import MetaTrader5 as mt5
 from flask import Flask, request, jsonify
 
 app = Flask(__name__)
 
-# 1. Accounts Configuration (Min 1, Max 5)
-# Fill pannatha accounts-a empty-ah vitunga, loop skip pannidum.
+# 1. Accounts Configuration (MetaTrader 5 Credentials)
+# Matrix setup: Min 1, Max 5 accounts logic
 ACCOUNTS = [
-    {"name": "Acc_Main", "api_key": "YOUR_KEY", "secret": "YOUR_SECRET", "active": True},
-    {"name": "Acc_Secondary", "api_key": "", "secret": "", "active": False},
-    {"name": "Acc_3", "api_key": "", "secret": "", "active": False},
-    {"name": "Acc_4", "api_key": "", "secret": "", "active": False},
-    {"name": "Acc_5", "api_key": "", "secret": "", "active": False},
+    {
+        "name": "MT5_Demo_1",
+        "login": 106098784,
+        "password": "SaRi@t1m",
+        "server": "MetaQuotes-Demo",
+        "active": True
+    },
+    # Account 2-5 (Ippo empty-ah iruku, active: False-nu vechruken)
+    {"name": "Acc_2", "login": 0, "password": "", "server": "", "active": False},
+    {"name": "Acc_3", "login": 0, "password": "", "server": "", "active": False},
+    {"name": "Acc_4", "login": 0, "password": "", "server": "", "active": False},
+    {"name": "Acc_5", "login": 0, "password": "", "server": "", "active": False},
 ]
 
-# 2. Allowed Symbols List
+# 2. Allowed Symbols (Majors + XAUUSD + BTCUSD)
 ALLOWED_SYMBOLS = [
     "XAUUSD", "BTCUSD", "EURUSD", "GBPUSD", 
     "USDJPY", "AUDUSD", "USDCAD", "NZDUSD", "USDCHF"
 ]
 
+def mt5_order(account, symbol, side):
+    """Actual MT5 Order Execution Logic"""
+    # MT5-kulla login pannanum
+    if not mt5.initialize(login=account['login'], password=account['password'], server=account['server']):
+        print(f"Failed to initialize Account {account['name']}, error code: {mt5.last_error()}")
+        return
+
+    # Side check (Buy/Sell)
+    order_type = mt5.ORDER_TYPE_BUY if side == "buy" else mt5.ORDER_TYPE_SELL
+    price = mt5.symbol_info_tick(symbol).ask if side == "buy" else mt5.symbol_info_tick(symbol).bid
+    
+    request_dict = {
+        "action": mt5.TRADE_ACTION_DEAL,
+        "symbol": symbol,
+        "volume": 0.01,  # Default lot size, unga logic padi mathikalam
+        "type": order_type,
+        "price": price,
+        "magic": 123456,
+        "comment": "JKSMC Matrix Trade",
+        "type_time": mt5.ORDER_TIME_GTC,
+        "type_filling": mt5.ORDER_FILLING_IOC,
+    }
+
+    result = mt5.order_send(request_dict)
+    if result.retcode != mt5.TRADE_RETCODE_DONE:
+        print(f"Order failed for {account['name']}, retcode: {result.retcode}")
+    else:
+        print(f"✅ Order SUCCESS for {account['name']} on {symbol}")
+    
+    # mt5.shutdown() # Multiple accounts handle pannumpothu shutdown last-ah pannalam
+
 def execute_matrix_trade(symbol, side, logic_type):
-    """
-    Intha function ellam active accounts-layum order place pannum.
-    """
     for acc in ACCOUNTS:
-        if acc["active"] and acc["api_key"]:
-            # Real-time-la inga unga broker library (ccxt or local broker) varum
-            print(f"--- Matrix Order Triggered ---")
-            print(f"Account: {acc['name']}")
-            print(f"Symbol: {symbol} | Action: {side.upper()} | Strategy: {logic_type}")
-            # broker_api.place_order(symbol, side, qty)
-        else:
-            continue
+        if acc["active"] and acc["login"] != 0:
+            print(f"--- Triggering Matrix: {acc['name']} ---")
+            mt5_order(acc, symbol, side)
 
 @app.route('/webhook', methods=['POST'])
 def webhook():
     try:
         data = request.json
-        if not data:
-            return jsonify({"error": "No data received"}), 400
+        if not data: return jsonify({"error": "No data"}), 400
 
-        symbol = data.get('symbol', '').upper()
-        side = data.get('side', '').lower()
-        logic = data.get('logic', 'JKSMC_CRT')
-
-        # 3. Symbol Validation Logic
-        # List-la illatha symbol-a skip panna:
-        if symbol not in ALLOWED_SYMBOLS:
-            print(f"Rejected: {symbol} is not in Allowed List.")
-            return jsonify({"status": "ignored", "reason": "symbol_not_allowed"}), 200
-
-        # 4. Run Matrix Execution
-        execute_matrix_trade(symbol, side, logic)
+        # TradingView-la irunthu vara ticker handling (e.g., OANDA:XAUUSD -> XAUUSD)
+        raw_symbol = data.get('symbol', '').upper()
+        symbol = raw_symbol.split(':')[-1] if ':' in raw_symbol else raw_symbol
         
-        return jsonify({"status": "success", "processed_symbol": symbol}), 200
+        side = data.get('side', '').lower() # 'buy' or 'sell'
+        logic = data.get('logic', 'JKSMC_TOOLKIT')
+
+        if symbol not in ALLOWED_SYMBOLS:
+            print(f"Skipping {symbol}: Not in Allowed List")
+            return jsonify({"status": "ignored"}), 200
+
+        execute_matrix_trade(symbol, side, logic)
+        return jsonify({"status": "executed", "symbol": symbol}), 200
 
     except Exception as e:
-        print(f"Error: {str(e)}")
-        return jsonify({"error": "Internal server error"}), 500
+        print(f"Webhook Error: {str(e)}")
+        return jsonify({"error": str(e)}), 500
 
 if __name__ == '__main__':
-    # 24/7 run panna VPS-la 'pm2' or 'nohup' use pannunga
+    print("🚀 Matrix Algo Server is Running...")
     app.run(host='0.0.0.0', port=5000)
